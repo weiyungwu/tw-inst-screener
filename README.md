@@ -28,7 +28,7 @@
 Cloudflare Cron Triggers(週一至五 台北 18:00 / 20:00 / 22:45 準時)→ 觸發 GitHub Actions
 GitHub Actions(自身排程常延遲,保留為備援)
    ├─ scripts/build-data.mjs    抓 TWSE + TPEX 三大法人 → data.json → 上傳 R2(首頁)
-   └─ 從 R2 下載 db/history.sqlite
+   └─ 從 R2 下載 db/history.sqlite.gz 並解壓
         ├─ scripts/ingest-daily.mjs   法人、行情、融資、外資持股、借券賣出
         ├─ scripts/ingest-weekly.mjs  集保股權分散(每週)
         ├─ scripts/score.mjs          吸籌與出貨評分 → scan.json、dist.json、features/*.json
@@ -102,8 +102,8 @@ node scripts/verify.mjs         # 列印目前符合條件的股票(自我檢查
 
 > 「前 N 日」都不含當天,避免當天數值跟自己比。
 
-- **資料**:歷史存在 SQLite(`data/history.sqlite`),放在 R2 的 `db/history.sqlite`。每次 workflow 下載 → 補資料 → 上傳。
-  集保股權分散表每週寫入新的一週時,另外備份到 `backups/history-<集保日期>.sqlite`。
+- **資料**:歷史存在 SQLite(`data/history.sqlite`),以 gzip 壓縮放在 R2 的 `db/history.sqlite.gz`(wrangler 單檔上限 300 MiB)。每次 workflow 下載解壓 → 補資料 → 壓縮上傳。
+  集保股權分散表每週寫入新的一週時,另外備份到 `backups/history-<集保日期>.sqlite.gz`。
 - **需求**:Node ≥ 22.13(使用內建 `node:sqlite`),runtime 零 npm 依賴。
 - **API**(`/api/*` 允許跨來源;設定 Worker secret `API_TOKEN` 後需帶 `Authorization: Bearer <token>`):
   - `GET /scan.json`:今日 ACCUMULATION / WATCH / OVERHEATED 清單(含四維燈號 `lights`)
@@ -126,18 +126,19 @@ node --test test/*.test.mjs              # 單元測試
 ```
 
 ### 首次部署
-workflow 下載不到 `db/history.sqlite` 時會**直接失敗**(不會建空檔覆蓋歷史),所以第一次要先在本機建好再上傳:
+workflow 下載不到 `db/history.sqlite.gz` 時會**直接失敗**(不會建空檔覆蓋歷史),所以第一次要先在本機建好再上傳:
 ```bash
 node scripts/backfill.mjs --days 60      # 回補 60 個交易日,含借券(每天約 10 個請求、間隔 3 秒,實測約 1 小時以上)
 node scripts/ingest-weekly.mjs           # 集保最新一週
 node scripts/backfill.mjs --tdcc-weeks 4 # 選用:從集保官網回補前 4 週(一檔一週一次請求,約 2,000 檔 × 4 ≈ 7 小時)
-npx wrangler r2 object put tw-stocks-data/db/history.sqlite --file data/history.sqlite --remote
+gzip -kf data/history.sqlite             # 產生 data/history.sqlite.gz,保留原檔
+npx wrangler r2 object put tw-stocks-data/db/history.sqlite.gz --file data/history.sqlite.gz --remote
 ```
 回補可以中斷後重跑,已存在的日期與個股會跳過。集保未滿 4 週時,頁面會顯示「籌碼集中分數僅供參考」。
 
-> **上傳之後,R2 的 `db/history.sqlite` 就是正本**:workflow 每天都在更新它,本機的 DB 只是工作副本。
+> **上傳之後,R2 的 `db/history.sqlite.gz` 就是正本**:workflow 每天都在更新它,本機的 DB 只是工作副本。
 > 不要再把本機的 DB 上傳覆蓋 R2,否則 R2 上較新的資料會不見。本機需要最新資料時,反過來從 R2 下載:
-> `npx wrangler r2 object get tw-stocks-data/db/history.sqlite --file data/history.sqlite --remote`。
+> `npx wrangler r2 object get tw-stocks-data/db/history.sqlite.gz --file data/history.sqlite.gz --remote && gunzip -f data/history.sqlite.gz`。
 > 回補要在 R2 啟用前做完;已上線後若要補歷史,先下載 R2 最新版、在本機回補,並確認上傳前沒有 workflow 正在執行。
 
 ### 本機測試 Worker

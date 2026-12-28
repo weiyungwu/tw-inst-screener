@@ -50,7 +50,9 @@ jobs:
         # 首次部署要先在本機 backfill 後手動上傳,見 README。
         run: |
           mkdir -p data
-          scripts/r2.sh get tw-stocks-data/db/history.sqlite --file data/history.sqlite
+          scripts/r2.sh get tw-stocks-data/db/history.sqlite.gz --file data/history.sqlite.gz
+          gzip -t data/history.sqlite.gz
+          gzip -dc data/history.sqlite.gz > data/history.sqlite
           test -s data/history.sqlite
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -70,7 +72,11 @@ jobs:
 
       - name: 上傳資料庫
         # ingest 完立刻上傳,評分失敗也不會遺失當天資料(集保 CSV 只有最新一週,錯過就補不回來)
-        run: scripts/r2.sh put tw-stocks-data/db/history.sqlite --file data/history.sqlite
+        # 先 gzip:wrangler 單檔上限 300 MiB,未壓縮的 DB 在 2026-12-24 超過(壓縮後約三成)
+        run: |
+          gzip -c data/history.sqlite > data/history.sqlite.gz
+          ls -l data/history.sqlite data/history.sqlite.gz
+          scripts/r2.sh put tw-stocks-data/db/history.sqlite.gz --file data/history.sqlite.gz
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -78,7 +84,7 @@ jobs:
       - name: 備份資料庫(本次寫入新的集保週)
         # 集保 CSV 只有最新一週,寫入後 DB 是唯一來源,所以每週額外留一份。保留最近 8 份,清理舊檔待辦。
         if: steps.tdcc.outputs.new_tdcc != ''
-        run: scripts/r2.sh put "tw-stocks-data/backups/history-${{ steps.tdcc.outputs.new_tdcc }}.sqlite" --file data/history.sqlite
+        run: scripts/r2.sh put "tw-stocks-data/backups/history-${{ steps.tdcc.outputs.new_tdcc }}.sqlite.gz" --file data/history.sqlite.gz
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
