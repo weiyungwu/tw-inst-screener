@@ -106,7 +106,7 @@ async function main() {
 
   db.close();
   process.stderr.write(`\n完成:處理 ${tradingDays} 個交易日。查看統計:node scripts/verify-scan.mjs --stats\n`);
-  process.stderr.write('上傳到 R2:\n  npx wrangler r2 object put tw-stocks-data/db/history.sqlite --file data/history.sqlite --remote\n');
+  process.stderr.write('上傳到 R2:\n  gzip -kf data/history.sqlite\n  npx wrangler r2 object put tw-stocks-data/db/history.sqlite.gz --file data/history.sqlite.gz --remote\n');
 }
 
 main().catch((e) => {
